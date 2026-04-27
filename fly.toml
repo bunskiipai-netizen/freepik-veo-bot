@@ -1,0 +1,14 @@
+app = "freepik-veo-bot"
+primary_region = "sin"
+
+[build]
+
+[processes]
+  app = "python -m freepik_veo_bot"
+
+[[mounts]]
+  source = "veo_data"
+  destination = "/app/data"
+
+[env]
+  DB_PATH = "/app/data/bot.sqlite3"
