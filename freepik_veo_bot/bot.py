@@ -21,6 +21,7 @@ from telegram import (
 )
 from telegram.constants import ChatAction
 from telegram.error import BadRequest as TelegramBadRequest
+from telegram.error import TelegramError
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -807,53 +808,89 @@ async def _run_veo_job(
         await _send_restart_button(bot, chat_id)
         return
 
+    logger.info("veo task %s COMPLETED, video_url=%s", task_id, video_url)
     await edit_progress(
         f"✅ *Selesai* dalam {_format_duration(total_elapsed)}\n"
         f"Task ID: `{task_id}`\n\nMengunduh & mengirim video..."
     )
-
-    try:
-        async with httpx.AsyncClient(timeout=300.0, follow_redirects=True) as http:
-            resp = await http.get(video_url)
-            resp.raise_for_status()
-            video_bytes = resp.content
-    except httpx.HTTPError as exc:
-        logger.exception("download video failed")
-        await bot.send_message(
-            chat_id=chat_id,
-            text=(
-                "Gagal unduh video, tetapi link langsung:\n"
-                f"{video_url}\n\nError: `{exc}`"
-            ),
-            parse_mode="Markdown",
-        )
-        await _send_restart_button(bot, chat_id)
-        return
 
     caption = f"Veo 3.1 Fast — 1080p {aspect}, {duration}s, with audio"
     if pending.prompt:
         caption += f"\nPrompt: {pending.prompt}"
     caption = caption[:1024]
 
-    size_mb = len(video_bytes) / (1024 * 1024)
+    # Strategy 1: ask Telegram to fetch the URL itself (fast, no upload via our VM).
+    sent_ok = False
     try:
+        logger.info("sending video to chat %s via URL fetch", chat_id)
         await bot.send_video(
             chat_id=chat_id,
-            video=BytesIO(video_bytes),
+            video=video_url,
             caption=caption,
             supports_streaming=True,
+            read_timeout=180,
+            write_timeout=180,
+            connect_timeout=30,
+            pool_timeout=10,
         )
-    except TelegramBadRequest as exc:
-        logger.warning("send_video failed (%s); falling back to URL", exc)
-        await bot.send_message(
-            chat_id=chat_id,
-            text=(
-                f"Video terlalu besar untuk dikirim Telegram langsung "
-                f"({size_mb:.1f} MB, batas Telegram ~50 MB).\n\n"
-                f"Link download (berlaku terbatas dari Freepik):\n{video_url}"
-            ),
-            disable_web_page_preview=False,
-        )
+        sent_ok = True
+        logger.info("send_video via URL succeeded for chat %s", chat_id)
+    except TelegramError as exc:
+        logger.warning("send_video via URL failed (%s); falling back to download+upload", exc)
+
+    # Strategy 2: download from Freepik then upload to Telegram as multipart.
+    if not sent_ok:
+        video_bytes: bytes | None = None
+        try:
+            logger.info("downloading video from %s", video_url)
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(connect=15.0, read=120.0, write=30.0, pool=10.0),
+                follow_redirects=True,
+            ) as http:
+                resp = await http.get(video_url)
+                resp.raise_for_status()
+                video_bytes = resp.content
+            logger.info("download done: %d bytes", len(video_bytes))
+        except httpx.HTTPError as exc:
+            logger.exception("download video failed")
+            await bot.send_message(
+                chat_id=chat_id,
+                text=(
+                    "Gagal unduh video, tetapi link langsung:\n"
+                    f"{video_url}\n\nError: `{exc}`"
+                ),
+                parse_mode="Markdown",
+            )
+            await _send_restart_button(bot, chat_id)
+            return
+
+        size_mb = len(video_bytes) / (1024 * 1024)
+        try:
+            logger.info("uploading video to chat %s (%.1f MB)", chat_id, size_mb)
+            await bot.send_video(
+                chat_id=chat_id,
+                video=BytesIO(video_bytes),
+                caption=caption,
+                supports_streaming=True,
+                read_timeout=180,
+                write_timeout=180,
+                connect_timeout=30,
+                pool_timeout=10,
+            )
+            sent_ok = True
+            logger.info("send_video via upload succeeded for chat %s", chat_id)
+        except TelegramError as exc:
+            logger.warning("send_video upload failed (%s); sending CDN link instead", exc)
+            await bot.send_message(
+                chat_id=chat_id,
+                text=(
+                    f"Video tidak bisa dikirim langsung "
+                    f"({size_mb:.1f} MB, batas Telegram ~50 MB).\n\n"
+                    f"Link download (berlaku terbatas dari Freepik):\n{video_url}"
+                ),
+                disable_web_page_preview=False,
+            )
+
     await edit_progress(
         f"✅ Video terkirim. Task ID: `{task_id}`\n"
         f"Total waktu: *{_format_duration(total_elapsed)}*"

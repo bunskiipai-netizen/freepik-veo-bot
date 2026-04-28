@@ -177,6 +177,11 @@ class FreepikClient:
             body["webhook_url"] = webhook_url
 
         url = f"{self._base_url}{VEO_FAST_PATH}"
+        logger.info(
+            "veo create_task POST duration=%s resolution=%s aspect=%s audio=%s",
+            body["duration"], body["resolution"], body["aspect_ratio"], body["generate_audio"],
+        )
+        logger.debug("veo create_task body=%s", body)
         resp = await self._client.post(url, json=body)
         if resp.status_code >= 400:
             raise FreepikError(
