@@ -1,3 +1,24 @@
+# Freepik Veo Bot & Tryon Bot
+
+Repo ini sekarang berisi **dua bot Telegram** independen:
+
+1. **Freepik Veo 3.1 Fast Bot** (`freepik_veo_bot`) — foto + prompt →
+   video 1080p ber-audio.
+2. **Mannequin Tryon & Hanger Bot** (`freepik_tryon_bot`) — outfit
+   replacement pada gambar referensi (mannequin atau gantungan baju)
+   dengan sistem token. Lihat detail di
+   [HANDOFF.md](HANDOFF.md) dan tutorial untuk user akhir di
+   `docs/tutorial_tryon_bot.pdf` (di-build via
+   `python scripts/build_tutorial_pdf.py`).
+
+Jalankan masing-masing dengan `python -m freepik_veo_bot` atau
+`python -m freepik_tryon_bot`. Konfigurasi via `.env` — lihat
+`.env.example`. Variabel kunci untuk tryon bot:
+`TELEGRAM_BOT_TOKEN`, `FREEPIK_API_KEYS` (comma-separated untuk
+rotasi), `ADMIN_USER_IDS`, `DB_PATH`.
+
+---
+
 # Freepik Veo 3.1 Fast Bot
 
 Bot Telegram yang mengubah **satu foto + text prompt** menjadi video
